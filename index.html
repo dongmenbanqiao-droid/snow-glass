@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SnowGlass｜哈气雪花镜</title>
+    <!-- 引入 MediaPipe 依赖 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+        :root {
+            --bg-color: #0a0d14;
+            --panel-bg: rgba(15, 20, 30, 0.4);
+            --panel-border: rgba(255, 255, 255, 0.1);
+            --accent: #a0c4ff;
+            --text-main: #f0f4f8;
+            --text-muted: #8b9bb4;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #mainCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* 隐藏的视频元素，用于提供流 */
+        #videoElement {
+            display: none;
+        }
+
+        /* 控制面板 UI */
+        #controlPanel {
+            position: absolute;
+            top: 24px;
+            right: 24px;
+            width: 280px;
+            background: var(--panel-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--panel-border);
+            border-radius: 20px;
+            padding: 24px;
+            z-index: 1000;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+            transition: all 0.3s ease;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 4px;
+        }
+
+        .title {
+            font-size: 16px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #ff4d4f;
+            box-shadow: 0 0 8px #ff4d4f;
+            transition: background-color 0.3s;
+        }
+        .status-dot.active {
+            background-color: #52c41a;
+            box-shadow: 0 0 8px #52c41a;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: #fff;
+            padding: 10px 0;
+            border-radius: 10px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-align: center;
+            width: 100%;
+        }
+
+        .btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            transform: translateY(-1px);
+        }
+
+        .btn:active {
+            transform: translateY(1px);
+        }
+
+        .btn.primary {
+            background: var(--accent);
+            color: #000;
+            font-weight: 600;
+            border: none;
+        }
+
+        .btn.primary:hover {
+            background: #b5d3ff;
+        }
+
+        .setting-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        /* Toggle Switch */
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 40px;
+            height: 22px;
+        }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider {
+            position: absolute; cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(255,255,255,0.1);
+            transition: .4s; border-radius: 22px;
+        }
+        .slider:before {
+            position: absolute; content: "";
+            height: 16px; width: 16px;
+            left: 3px; bottom: 3px;
+            background-color: var(--text-muted);
+            transition: .4s; border-radius: 50%;
+        }
+        input:checked + .slider { background-color: var(--accent); }
+        input:checked + .slider:before {
+            transform: translateX(18px);
+            background-color: #000;
+        }
+
+        /* 状态条 */
+        .progress-container {
+            width: 100%;
+            height: 6px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 4px;
+        }
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: var(--accent);
+            transition: width 0.1s linear;
+        }
+        
+        .tip {
+            font-size: 11px;
+            color: var(--text-muted);
+            text-align: center;
+            margin-top: 8px;
+            line-height: 1.5;
+        }
+
+        #loadingOverlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--bg-color);
+            z-index: 100;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 18px;
+            letter-spacing: 2px;
+            color: var(--accent);
+            transition: opacity 0.8s ease;
+            pointer-events: none;
+        }
+        .hidden { opacity: 0 !important; }
+
+    </style>
+</head>
+<body>
+
+    <video id="videoElement" autoplay playsinline></video>
+    <canvas id="mainCanvas"></canvas>
+
+    <div id="loadingOverlay">等待在右上角开启摄像头...</div>
+
+    <div id="controlPanel">
+        <div class="header">
+            <div class="title">SnowGlass</div>
+            <div id="statusDot" class="status-dot"></div>
+        </div>
+
+        <button id="btnCamera" class="btn primary">开启摄像头</button>
+        <button id="btnClear" class="btn">清除表面雾气</button>
+
+        <div class="setting-row">
+            <span>哈气强度 (Space键模拟)</span>
+            <span id="breathVal">0%</span>
+        </div>
+        <div class="progress-container">
+            <div id="breathBar" class="progress-bar"></div>
+        </div>
+
+        <div class="setting-row" style="margin-top: 8px;">
+            <span>对称擦拭模式</span>
+            <label class="switch">
+                <input type="checkbox" id="toggleSymmetry">
+                <span class="slider"></span>
+            </label>
+        </div>
+
+        <div class="setting-row">
+            <span>雪花飘落氛围</span>
+            <label class="switch">
+                <input type="checkbox" id="toggleSnow" checked>
+                <span class="slider"></span>
+            </label>
+        </div>
+
+        <div class="tip">
+            开启后，张嘴靠近哈气生成雾气<br>
+            伸出食指擦拭，比 ✌️ 触发彩蛋
+        </div>
+    </div>
+
+<script>
+/**
+ * SnowGlass 核心逻辑
+ * 包含：渲染引擎、MediaPipe 集成、物理平滑、粒子系统
+ */
+
+// --- 状态与配置 ---
+const state = {
+    cameraReady: false,
+    aiReady: false,
+    symmetryMode: false,
+    snowEnabled: true,
+    isManualBreathing: false,
+    mouthOpenness: 0,
+    
+    // 手部擦拭控制
+    handDetectedTime: 0,
+    isWiping: false,
+    smoothX: 0,
+    smoothY: 0,
+    lastX: 0,
+    lastY: 0,
+    hoverX: 0, // 新增：悬空时的 X 坐标
+    hoverY: 0, // 新增：悬空时的 Y 坐标
+    smoothingFactor: 0.18, // 指数平滑系数
+
+    // ✌️ 彩蛋控制
+    vSignStartTime: 0,
+    easterEggActive: false,
+    easterEggCooldown: 0,
+
+    // 屏幕尺寸与视频适配
+    videoScale: 1,
+    videoOffsetX: 0,
+    videoOffsetY: 0
+};
+
+// --- DOM 元素 ---
+const video = document.getElementById('videoElement');
+const mainCanvas = document.getElementById('mainCanvas');
+const ctx = mainCanvas.getContext('2d', { alpha: false }); // 优化：主层不需要透明
+const loadingOverlay = document.getElementById('loadingOverlay');
+const btnCamera = document.getElementById('btnCamera');
+const btnClear = document.getElementById('btnClear');
+const toggleSymmetry = document.getElementById('toggleSymmetry');
+const toggleSnow = document.getElementById('toggleSnow');
+const breathBar = document.getElementById('breathBar');
+const breathVal = document.getElementById('breathVal');
+const statusDot = document.getElementById('statusDot');
+
+// --- 离屏 Canvas (雾气层与最终渲染层) ---
+const fogCanvas = document.createElement('canvas');
+const fogCtx = fogCanvas.getContext('2d');
+
+const frostCanvas = document.createElement('canvas');
+const frostCtx = frostCanvas.getContext('2d');
+
+let noisePattern = null;
+function initNoise() {
+    const nc = document.createElement('canvas');
+    nc.width = 128;
+    nc.height = 128;
+    const nCtx = nc.getContext('2d');
+    const imgData = nCtx.createImageData(128, 128);
+    for (let i = 0; i < imgData.data.length; i += 4) {
+        const noise = Math.random() * 255;
+        imgData.data[i] = 230;     // R
+        imgData.data[i+1] = 240;   // G
+        imgData.data[i+2] = 255;   // B
+        imgData.data[i+3] = noise * 0.15; // 噪点透明度
+    }
+    nCtx.putImageData(imgData, 0, 0);
+    noisePattern = frostCtx.createPattern(nc, 'repeat');
+}
+
+// --- 粒子系统数组 ---
+const snowflakes = [];
+const easterEggs = [];
+
+// --- 初始化与事件绑定 ---
+function init() {
+    initNoise(); // 初始化细腻噪点纹理
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    toggleSymmetry.addEventListener('change', (e) => state.symmetryMode = e.target.checked);
+    toggleSnow.addEventListener('change', (e) => state.snowEnabled = e.target.checked);
+    btnClear.addEventListener('click', clearFog);
+
+    btnCamera.addEventListener('click', startExperience);
+
+    // 监听空格键手动哈气
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' && state.cameraReady) state.isManualBreathing = true;
+    });
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') state.isManualBreathing = false;
+    });
+
+    initSnowflakes();
+    requestAnimationFrame(renderLoop);
+}
+
+function resizeCanvas() {
+    mainCanvas.width = window.innerWidth;
+    mainCanvas.height = window.innerHeight;
+    fogCanvas.width = window.innerWidth;
+    fogCanvas.height = window.innerHeight;
+    frostCanvas.width = window.innerWidth;
+    frostCanvas.height = window.innerHeight;
+    // 重置雾气层状态
+    clearFog();
+}
+
+function updateVideoLayout() {
+    if (!video.videoWidth) return;
+    const canvasRatio = mainCanvas.width / mainCanvas.height;
+    const videoRatio = video.videoWidth / video.videoHeight;
+    
+    if (canvasRatio > videoRatio) {
+        state.videoScale = mainCanvas.width / video.videoWidth;
+    } else {
+        state.videoScale = mainCanvas.height / video.videoHeight;
+    }
+    
+    const w = video.videoWidth * state.videoScale;
+    const h = video.videoHeight * state.videoScale;
+    state.videoOffsetX = (mainCanvas.width - w) / 2;
+    state.videoOffsetY = (mainCanvas.height - h) / 2;
+}
+
+// 映射归一化坐标到 Canvas 真实坐标（处理 Object-fit Cover 和镜像）
+function mapLandmark(landmark) {
+    if (!landmark) return { x: -100, y: -100 };
+    const vx = landmark.x * video.videoWidth;
+    const vy = landmark.y * video.videoHeight;
+    
+    // 镜像 X 轴
+    const finalX = mainCanvas.width - (state.videoOffsetX + vx * state.videoScale);
+    const finalY = state.videoOffsetY + vy * state.videoScale;
+    
+    return { x: finalX, y: finalY };
+}
+
+// --- 摄像头与 AI 启动 ---
+async function startExperience() {
+    if (state.cameraReady) return;
+    btnCamera.textContent = "请求权限中...";
+    btnCamera.disabled = true;
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, 
+            audio: false 
+        });
+        video.srcObject = stream;
+        
+        video.onloadedmetadata = () => {
+            video.play();
+            state.cameraReady = true;
+            updateVideoLayout();
+            btnCamera.textContent = "正在加载 AI 模型...";
+            initMediaPipe();
+        };
+    } catch (err) {
+        console.error(err);
+        btnCamera.textContent = "无法访问摄像头，请检查权限";
+        btnCamera.style.backgroundColor = "#ff4d4f";
+        btnCamera.style.color = "#fff";
+    }
+}
+
+let faceMesh, hands;
+let latestFaceLandmarks = null;
+let latestHandLandmarks = null;
+
+async function initMediaPipe() {
+    try {
+        // 初始化 FaceMesh
+        faceMesh = new FaceMesh({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`});
+        faceMesh.setOptions({ maxNumFaces: 1, refineLandmarks: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        faceMesh.onResults((results) => {
+            latestFaceLandmarks = results.multiFaceLandmarks?.[0] || null;
+        });
+        
+        // 关键修复：强制等待 FaceMesh 的 WebAssembly 完全加载和初始化完成
+        // 防止和后方 Hands 模型的 locateFile 全局环境发生冲突
+        await faceMesh.initialize();
+
+        // 初始化 Hands
+        hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+        hands.onResults((results) => {
+            latestHandLandmarks = results.multiHandLandmarks?.[0] || null;
+        });
+        
+        // 关键修复：同样等待 Hands 的运行环境初始化完成
+        await hands.initialize();
+
+        // 开始处理循环
+        processVideoFrames();
+
+        state.aiReady = true;
+        btnCamera.textContent = "摄像头已开启";
+        btnCamera.style.background = "rgba(255,255,255,0.1)";
+        btnCamera.style.color = "#fff";
+        btnCamera.disabled = true;
+        statusDot.classList.add('active');
+        loadingOverlay.classList.add('hidden');
+
+    } catch(err) {
+        console.error("AI Init Failed:", err);
+        btnCamera.textContent = "AI 模型加载失败";
+    }
+}
+
+async function processVideoFrames() {
+    if (state.cameraReady && !video.paused) {
+        // 降低 AI 处理帧率以保证性能，或者与 requestAnimationFrame 同步
+        await Promise.all([
+            faceMesh.send({ image: video }),
+            hands.send({ image: video })
+        ]);
+    }
+    // 使用 setTimeout 稍微节流，保证渲染主循环不卡顿 (约 30fps AI 追踪)
+    setTimeout(processVideoFrames, 30);
+}
+
+// --- 逻辑处理与绘制 ---
+
+function clearFog() {
+    fogCtx.clearRect(0, 0, fogCanvas.width, fogCanvas.height);
+}
+
+function processBreathing() {
+    let intensity = 0;
+
+    // 1. 计算嘴部开合度
+    if (latestFaceLandmarks) {
+        const topLip = latestFaceLandmarks[13];
+        const bottomLip = latestFaceLandmarks[14];
+        const faceTop = latestFaceLandmarks[10];
+        const faceBottom = latestFaceLandmarks[152];
+        
+        // 归一化距离
+        const mouthDist = Math.abs(bottomLip.y - topLip.y);
+        const faceHeight = Math.abs(faceBottom.y - faceTop.y);
+        
+        const openRatio = mouthDist / faceHeight;
+        
+        // 设定阈值 0.02 到 0.1 之间映射为 0 - 100%
+        intensity = Math.max(0, Math.min(1, (openRatio - 0.02) / 0.08));
+    }
+
+    if (state.isManualBreathing) intensity = 1.0;
+    
+    state.mouthOpenness = state.mouthOpenness * 0.8 + intensity * 0.2; // UI 平滑
+
+    // 更新 UI
+    const pct = Math.round(state.mouthOpenness * 100);
+    breathBar.style.width = `${pct}%`;
+    breathVal.innerText = `${pct}%`;
+
+    // 2. 在离屏 Canvas 累积雾气
+    if (state.mouthOpenness > 0.05 && latestFaceLandmarks) {
+        const mouthCenterLnd = {
+            x: (latestFaceLandmarks[13].x + latestFaceLandmarks[14].x) / 2,
+            y: (latestFaceLandmarks[13].y + latestFaceLandmarks[14].y) / 2
+        };
+        const center = mapLandmark(mouthCenterLnd);
+        
+        fogCtx.globalCompositeOperation = 'source-over';
+        
+        // 增大的柔和扩散渐变
+        const radius = 180 + state.mouthOpenness * 350;
+        const grad = fogCtx.createRadialGradient(center.x, center.y, 0, center.x, center.y, radius);
+        
+        // 仅作为 Alpha 遮罩，平滑累加 (叠加多次最多只会达到 alpha=1 露出完美雾窗)
+        grad.addColorStop(0, `rgba(255, 255, 255, ${0.12 * state.mouthOpenness})`);
+        grad.addColorStop(0.4, `rgba(255, 255, 255, ${0.06 * state.mouthOpenness})`);
+        grad.addColorStop(0.8, `rgba(255, 255, 255, ${0.02 * state.mouthOpenness})`);
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        
+        fogCtx.fillStyle = grad;
+        fogCtx.beginPath();
+        fogCtx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+        fogCtx.fill();
+    }
+}
+
+function processHands() {
+    const now = Date.now();
+
+    // 冷却处理
+    if (state.easterEggCooldown > 0) {
+        state.easterEggCooldown--;
+    }
+
+    if (latestHandLandmarks) {
+        const lm = latestHandLandmarks;
+        
+        // 统一提取手指伸出状态（基于 Y 轴坐标，指尖高于第二个关节视为伸出）
+        const isIndexUp = lm[8].y < lm[6].y;
+        const isMiddleUp = lm[12].y < lm[10].y;
+        const isRingUp = lm[16].y < lm[14].y;
+        const isPinkyUp = lm[20].y < lm[18].y;
+
+        // --- 1. ✌️ 彩蛋手势检测 ---
+        if (isIndexUp && isMiddleUp && !isRingUp && !isPinkyUp) {
+            if (state.vSignStartTime === 0) state.vSignStartTime = now;
+            if (now - state.vSignStartTime > 600 && state.easterEggCooldown === 0) {
+                triggerEasterEgg(mapLandmark(lm[8]), mapLandmark(lm[12]));
+            }
+            state.isWiping = false; // 比✌️时暂停擦拭
+            state.handDetectedTime = now; // 重置擦拭延迟
+            return; // 跳过后续擦拭逻辑
+        } else {
+            state.vSignStartTime = 0;
+            state.easterEggActive = false;
+        }
+
+        // --- 2. 擦拭逻辑 ---
+        if (state.handDetectedTime === 0) state.handDetectedTime = now;
+        
+        // 延迟 1 秒后才允许真正擦拭
+        if (now - state.handDetectedTime > 800) {
+            const indexTip = mapLandmark(lm[8]);
+            
+            // 核心修改：改为手势判断。只有食指伸出（其余三指弯曲）时才进行擦拭；张开五指时中断
+            const isTouchingGlass = isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp;
+
+            if (isTouchingGlass) {
+                state.isWiping = true;
+                
+                // 首次接触，直接赋予位置避免飞线
+                if (state.smoothX === 0) {
+                    state.smoothX = indexTip.x;
+                    state.smoothY = indexTip.y;
+                    state.lastX = indexTip.x;
+                    state.lastY = indexTip.y;
+                } else {
+                    state.lastX = state.smoothX;
+                    state.lastY = state.smoothY;
+                    // EMA 指数平滑算法，消除抖动
+                    state.smoothX += (indexTip.x - state.smoothX) * state.smoothingFactor;
+                    state.smoothY += (indexTip.y - state.smoothY) * state.smoothingFactor;
+                }
+
+                performWipe(state.lastX, state.lastY, state.smoothX, state.smoothY);
+
+                // 对称模式
+                if (state.symmetryMode) {
+                    const symLastX = mainCanvas.width - state.lastX;
+                    const symSmoothX = mainCanvas.width - state.smoothX;
+                    performWipe(symLastX, state.lastY, symSmoothX, state.smoothY);
+                }
+            } else {
+                // 手指向后撤（悬空状态），打断线条
+                state.isWiping = false;
+                state.smoothX = 0; // 重置平滑起点，这样下次触碰时就不会和上一个点连线
+                state.hoverX = indexTip.x;
+                state.hoverY = indexTip.y;
+            }
+        }
+    } else {
+        state.handDetectedTime = 0;
+        state.isWiping = false;
+        state.smoothX = 0; // 重置平滑状态
+        state.hoverX = 0;
+        state.hoverY = 0;
+    }
+}
+
+function performWipe(x1, y1, x2, y2) {
+    fogCtx.globalCompositeOperation = 'destination-out';
+    // 缩小 60% 的擦拭范围 (原为 45，45 * (1 - 0.6) = 18)
+    const radius = 18;
+    
+    fogCtx.lineCap = 'round';
+    fogCtx.lineJoin = 'round';
+    
+    // 使用三层叠加实现湿润柔和的渐变擦除边缘
+    fogCtx.strokeStyle = 'rgba(0,0,0,0.15)';
+    fogCtx.lineWidth = radius * 3.5;
+    fogCtx.beginPath(); fogCtx.moveTo(x1, y1); fogCtx.lineTo(x2, y2); fogCtx.stroke();
+    
+    fogCtx.strokeStyle = 'rgba(0,0,0,0.4)';
+    fogCtx.lineWidth = radius * 2.2;
+    fogCtx.beginPath(); fogCtx.moveTo(x1, y1); fogCtx.lineTo(x2, y2); fogCtx.stroke();
+
+    fogCtx.strokeStyle = 'rgba(0,0,0,1)';
+    fogCtx.lineWidth = radius * 1.0;
+    fogCtx.beginPath(); fogCtx.moveTo(x1, y1); fogCtx.lineTo(x2, y2); fogCtx.stroke();
+}
+
+// --- 粒子系统 ---
+function initSnowflakes() {
+    for (let i = 0; i < 60; i++) {
+        snowflakes.push({
+            x: Math.random() * window.innerWidth,
+            y: Math.random() * window.innerHeight,
+            r: Math.random() * 2 + 1,
+            vx: (Math.random() - 0.5) * 1,
+            vy: Math.random() * 1.5 + 0.5,
+            alpha: Math.random() * 0.5 + 0.2
+        });
+    }
+}
+
+function drawSnow() {
+    if (!state.snowEnabled) return;
+    ctx.fillStyle = '#fff';
+    snowflakes.forEach(f => {
+        ctx.globalAlpha = f.alpha;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        f.x += f.vx;
+        f.y += f.vy;
+
+        if (f.y > mainCanvas.height) {
+            f.y = -5;
+            f.x = Math.random() * mainCanvas.width;
+        }
+        if (f.x > mainCanvas.width) f.x = 0;
+        if (f.x < 0) f.x = mainCanvas.width;
+    });
+    ctx.globalAlpha = 1.0;
+}
+
+function triggerEasterEgg(pos1, pos2) {
+    state.easterEggCooldown = 150; // 冷却时间 (约 2-3 秒)
+    const centerX = (pos1.x + pos2.x) / 2;
+    const centerY = (pos1.y + pos2.y) / 2;
+
+    const emojis = ['❄️', '❤️', '✨', '✌️', '😊'];
+    for (let i = 0; i < 15; i++) {
+        easterEggs.push({
+            x: centerX + (Math.random() - 0.5) * 50,
+            y: centerY + (Math.random() - 0.5) * 50,
+            vx: (Math.random() - 0.5) * 4,
+            vy: (Math.random() - 1) * 5 - 2, // 向上飘
+            emoji: emojis[Math.floor(Math.random() * emojis.length)],
+            life: 1.0
+        });
+    }
+    
+    // 同时来一波大清除雾气特效
+    fogCtx.globalCompositeOperation = 'destination-out';
+    const grad = fogCtx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 300);
+    grad.addColorStop(0, 'rgba(0,0,0,0.8)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    fogCtx.fillStyle = grad;
+    fogCtx.beginPath();
+    fogCtx.arc(centerX, centerY, 300, 0, Math.PI * 2);
+    fogCtx.fill();
+}
+
+function drawEasterEggs() {
+    ctx.font = '24px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    
+    for (let i = easterEggs.length - 1; i >= 0; i--) {
+        const eg = easterEggs[i];
+        ctx.globalAlpha = eg.life;
+        ctx.fillText(eg.emoji, eg.x, eg.y);
+        
+        eg.x += eg.vx;
+        eg.y += eg.vy;
+        eg.vy += 0.1; // 重力
+        eg.life -= 0.015; // 衰减
+        
+        if (eg.life <= 0) easterEggs.splice(i, 1);
+    }
+    ctx.globalAlpha = 1.0;
+}
+
+// --- 主渲染循环 ---
+function renderLoop() {
+    // 1. 绘制底层视频 (带滤镜)
+    ctx.fillStyle = '#0a0d14';
+    ctx.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+    
+    if (state.cameraReady && video.readyState >= 2) {
+        ctx.save();
+        // 镜像翻转 Canvas
+        ctx.translate(mainCanvas.width, 0);
+        ctx.scale(-1, 1);
+        
+        // 冷色暗调滤镜
+        ctx.filter = 'blur(2px) brightness(0.7) contrast(1.1)';
+        
+        // 按照 object-fit: cover 居中裁剪绘制
+        const w = video.videoWidth * state.videoScale;
+        const h = video.videoHeight * state.videoScale;
+        ctx.drawImage(video, state.videoOffsetX, state.videoOffsetY, w, h);
+        
+        ctx.restore();
+    }
+
+    // 2. 绘制一层微微的反光/冰冷渐变
+    const grad = ctx.createLinearGradient(0, 0, mainCanvas.width, mainCanvas.height);
+    grad.addColorStop(0, 'rgba(200, 220, 255, 0.03)');
+    grad.addColorStop(1, 'rgba(10, 20, 40, 0.1)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+
+    // 3. 逻辑更新
+    if (state.aiReady) {
+        processBreathing();
+        processHands();
+    }
+
+    // 4. 生成均匀细腻的霜降图层 (Frost Layer)
+    frostCtx.clearRect(0, 0, frostCanvas.width, frostCanvas.height);
+    
+    // 填充均匀的冷色雾化底色
+    frostCtx.fillStyle = 'rgba(220, 235, 250, 0.75)';
+    frostCtx.fillRect(0, 0, frostCanvas.width, frostCanvas.height);
+    
+    // 叠加细腻颗粒噪点
+    if (noisePattern) {
+        frostCtx.fillStyle = noisePattern;
+        frostCtx.fillRect(0, 0, frostCanvas.width, frostCanvas.height);
+    }
+    
+    // 利用 fogCanvas 作为 Alpha 遮罩，抠出雾气形状 (边缘天然渐变)
+    frostCtx.globalCompositeOperation = 'destination-in';
+    frostCtx.drawImage(fogCanvas, 0, 0);
+    frostCtx.globalCompositeOperation = 'source-over'; // 恢复默认
+    
+    // 将完美的雾化层绘制到主屏幕
+    ctx.drawImage(frostCanvas, 0, 0);
+
+    // 5. 视觉反馈：检测到手正在擦拭画实心光圈；悬空时画空心光圈
+    if (state.isWiping && state.smoothX > 0) {
+        ctx.beginPath();
+        ctx.arc(state.smoothX, state.smoothY, 6, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.fill();
+        
+        if (state.symmetryMode) {
+            ctx.beginPath();
+            ctx.arc(mainCanvas.width - state.smoothX, state.smoothY, 6, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    } else if (latestHandLandmarks && !state.easterEggActive && state.hoverX > 0 && !state.isWiping) {
+        // 悬空瞄准点指示器
+        ctx.beginPath();
+        ctx.arc(state.hoverX, state.hoverY, 6, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        
+        if (state.symmetryMode) {
+            ctx.beginPath();
+            ctx.arc(mainCanvas.width - state.hoverX, state.hoverY, 6, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    }
+
+    // 6. 绘制氛围粒子与彩蛋
+    drawSnow();
+    drawEasterEggs();
+
+    requestAnimationFrame(renderLoop);
+}
+
+// 启动入口
+window.onload = init;
+
+</script>
+</body>
+</html>
